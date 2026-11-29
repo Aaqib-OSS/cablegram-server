@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireAuth } from "./authorize.ts";
 import { expireTemporaryDevices } from "./trust.ts";
 import type { PhoneClaims, TvClaims } from "../auth/jwt.ts";
+import type { CoreHooks } from "../plugins.ts";
 
 /** A TV login request lives this long; TDLib refreshes the token about every 30 s and the TV re-posts it. */
 export const TV_LOGIN_TTL_MS = 60_000;
@@ -23,7 +24,7 @@ const LOGIN_LINK = /^tg:\/\/login\?token=[A-Za-z0-9_=-]{16,512}$/;
  * household's phone for approval. Telegram sessions, codes and passwords never reach it (FR-001),
  * so every body is parsed strictly: unexpected fields are rejected, not ignored.
  */
-export function registerTelegramRoutes(app: FastifyInstance, db: PGlite) {
+export function registerTelegramRoutes(app: FastifyInstance, db: PGlite, hooks?: Pick<CoreHooks, "replaceTelegramLink">) {
   function fail(status: number, code: string, extra?: Record<string, unknown>): never {
     throw Object.assign(new Error(code), { statusCode: status, ...(extra ? { extra } : {}) });
   }
@@ -148,27 +149,34 @@ export function registerTelegramRoutes(app: FastifyInstance, db: PGlite) {
       display_name: z.string().trim().min(1).max(128),
       library_chat_id: telegramId,
       phone_device_id: z.string().uuid().optional(),
+      replace: z.boolean().optional(),
     }).strict().parse(req.body);
     const existing = await link(claims.household_id);
+    const other = Boolean(existing && existing.telegram_user_id !== String(body.telegram_user_id));
+    // Another Telegram account than the household's is refused, unless a plugin handles replacing it.
+    const replacing = other && body.replace === true && hooks?.replaceTelegramLink !== undefined;
     if (claims.scope === "tv") {
       if (body.phone_device_id) fail(400, "invalid_request");
-      if (existing) fail(403, "forbidden");
+      if (existing && !replacing) fail(403, "forbidden");
     }
     const phoneId = claims.scope === "phone" ? await householdPhone(claims.household_id, body.phone_device_id) : null;
-    if (existing && existing.telegram_user_id !== String(body.telegram_user_id)) {
-      fail(409, "telegram_account_mismatch", { linked_display_name: existing.display_name });
+    if (other && !replacing) {
+      fail(409, "telegram_account_mismatch", { linked_display_name: existing!.display_name });
     }
+    if (replacing) await hooks!.replaceTelegramLink!(db, claims);
     await db.query(
       `INSERT INTO telegram_links (household_id, telegram_user_id, display_name, library_chat_id, linked_by_device_id)
        VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (household_id) DO UPDATE SET display_name = EXCLUDED.display_name,
+       ON CONFLICT (household_id) DO UPDATE SET telegram_user_id = EXCLUDED.telegram_user_id,
+         display_name = EXCLUDED.display_name,
          library_chat_id = EXCLUDED.library_chat_id,
-         linked_by_device_id = COALESCE(EXCLUDED.linked_by_device_id, telegram_links.linked_by_device_id)`,
+         linked_by_device_id = COALESCE(EXCLUDED.linked_by_device_id, telegram_links.linked_by_device_id),
+         linked_at = CASE WHEN telegram_links.telegram_user_id = EXCLUDED.telegram_user_id THEN telegram_links.linked_at ELSE NOW() END`,
       [claims.household_id, String(body.telegram_user_id), body.display_name, String(body.library_chat_id), phoneId],
     );
     // Disconnecting marked the channel's videos unavailable; relinking the same channel brings its titles back at once
     // (US7). The next channel scan marks any deleted meanwhile unavailable again.
-    if (!existing) await db.query(
+    if (!existing || replacing) await db.query(
       `UPDATE media_sources SET availability = 'available'
        WHERE household_id = $1 AND kind = 'telegram' AND availability = 'unavailable'
          AND split_part(origin_identity, ':', 2) = $2
@@ -176,8 +184,8 @@ export function registerTelegramRoutes(app: FastifyInstance, db: PGlite) {
                            AND t.stable_source_key = media_sources.stable_source_key)`,
       [claims.household_id, String(body.library_chat_id)],
     );
-    // A fresh link supersedes any earlier "log out" instruction.
-    await db.query(
+    // A fresh link supersedes any earlier "log out" instruction (a replacement sets its own).
+    if (!replacing) await db.query(
       `UPDATE telegram_tv_state SET logout_required = FALSE, updated_at = NOW()
        WHERE tv_device_id IN (SELECT id FROM devices WHERE household_id = $1)`,
       [claims.household_id],

@@ -1244,7 +1244,7 @@ export async function buildCoreApp(
   });
 
   ({ online: tvOnline, openWithoutRemote: tvOpenWithoutRemote } = registerCommandRoutes(app, db, live, webOrigins));
-  registerTelegramRoutes(app, db);
+  registerTelegramRoutes(app, db, hooks);
 
   if (coreConfig.requireTls) {
     app.addHook("onRequest", async (req, reply) => {

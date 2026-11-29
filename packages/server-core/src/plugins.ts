@@ -147,6 +147,12 @@ export interface CoreHooks {
     },
   ) => Promise<{ bot_blocked?: boolean } | void>;
   onProfileSwitchResolved?: (db: PGlite, requestId: string, status: "approved" | "denied" | "expired") => Promise<void>;
+  /**
+   * A phone or TV asked to link another Telegram account than the household's (`replace: true`). Without this hook
+   * that is refused (409 for a phone, 403 for a TV). The hook prepares the household for the new account, or throws
+   * an error with a statusCode to refuse.
+   */
+  replaceTelegramLink?: (db: PGlite, auth: PhoneClaims | TvClaims) => Promise<void>;
 }
 
 export interface PurgeRegistry {
