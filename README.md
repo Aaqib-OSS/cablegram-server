@@ -23,22 +23,30 @@ The phone and TV apps are open source too, in [cablegram-apps](https://github.co
 
 ## Quick Start with Docker Compose
 
-1. Get the code and copy `.env.example` to `.env`:
+You need a computer with [Docker](https://docs.docker.com/get-started/get-docker/) 24 or later and Docker Compose v2, and the [Cablegram apps](https://github.com/seep-labs/cablegram-apps#get-the-apps) on your phone and TV.
+
+1. Get the code:
    ```bash
    git clone https://github.com/seep-labs/cablegram-server && cd cablegram-server
-   cp .env.example .env
    ```
-   In `.env`, set `CABLEGRAM_DOMAIN` and `PUBLIC_BASE_URL` to your own domain, then start the server:
-   ```bash
-   docker compose up -d
-   ```
-   No domain? Follow [LAN-only HTTP](docs/self-hosting.md#option-b-lan-only-http) instead.
+   Then start the server in one of two ways:
+
+   - **On your home network only** (no domain needed):
+     ```bash
+     docker compose -f docker-compose.lan.yml up -d
+     ```
+     Your server URL is `http://<IP address of this computer>:3000`, for example `http://192.168.1.20:3000`.
+   - **With your own domain and HTTPS:** run `cp .env.example .env`, set `CABLEGRAM_DOMAIN` and `PUBLIC_BASE_URL` in `.env` to your domain, then:
+     ```bash
+     docker compose up -d
+     ```
 2. View the first-start setup code printed in the server logs:
    ```bash
    docker compose logs cablegram
    ```
-3. In the Cablegram phone app, choose **Join a server**, enter your server URL and the 6-digit setup code.
-4. On the TV's **Pair this TV** screen, choose **Use your own server**, enter the same URL, then pair it from the phone with the PIN shown.
+   If the logs show more than one code, use the last one. A restart before setup replaces the code.
+3. In the Cablegram phone app, choose **Join a server** at the bottom of the sign-in screen. Enter your server URL, then the 6-digit setup code on the next screen.
+4. On the TV's **Pair this TV** screen, choose **Use your own server** and enter the same URL. Ignore the PIN shown before that: it belongs to the hosted service. Then enter the new PIN in the phone app, in the **TV code** field.
 
 If you ever lose all signed-in phones, mint a new recovery setup code from the server host:
 ```bash
